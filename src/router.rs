@@ -1,7 +1,7 @@
-use crate::ast::{BinaryOperator, Expression, LogicalExpression, Type};
+use crate::ast::{BinaryOperator, Expression, LogicalExpression, Type, Value};
 use crate::context::{Context, Match};
 use crate::interpreter::Execute;
-use crate::parser::parse;
+use crate::parser::{parse_with_cache, RegexCache};
 use crate::schema::Schema;
 use crate::semantics::{FieldCounter, Validate};
 use atc_router_prefilter::matchers::{Matcher, MatcherVisitor};
@@ -10,6 +10,23 @@ use std::borrow::Borrow;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap};
 use uuid::Uuid;
+
+fn collect_regex_patterns(expr: &Expression, out: &mut Vec<String>) {
+    match expr {
+        Expression::Logical(l) => match l.as_ref() {
+            LogicalExpression::And(l, r) | LogicalExpression::Or(l, r) => {
+                collect_regex_patterns(l, out);
+                collect_regex_patterns(r, out);
+            }
+            LogicalExpression::Not(r) => collect_regex_patterns(r, out),
+        },
+        Expression::Predicate(p) => {
+            if let Value::Regex(r) = &p.rhs {
+                out.push(r.as_str().to_owned());
+            }
+        }
+    }
+}
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct MatcherKey(usize, Uuid);
@@ -29,6 +46,7 @@ pub struct Router<S> {
     matchers: BTreeMap<MatcherKey, Expression>,
     pub fields: HashMap<String, usize>,
     prefiltered_field: Option<PrefilteredField>,
+    regex_cache: RegexCache,
 }
 
 impl<S> Router<S>
@@ -44,6 +62,7 @@ where
             matchers: BTreeMap::new(),
             fields: HashMap::new(),
             prefiltered_field: None,
+            regex_cache: RegexCache::default(),
         }
     }
 
@@ -56,9 +75,18 @@ where
     }
 
     pub fn add_matcher(&mut self, priority: usize, uuid: Uuid, atc: &str) -> Result<(), String> {
-        let expr = parse(atc).map_err(|e| e.to_string())?;
+        // `parse_with_cache` rolls back its own regexes when parsing fails.
+        let expr = parse_with_cache(atc, &mut self.regex_cache).map_err(|e| e.to_string())?;
 
-        self.add_matcher_expr(priority, uuid, expr)
+        let mut patterns = Vec::new();
+        collect_regex_patterns(&expr, &mut patterns);
+
+        let result = self.add_matcher_expr(priority, uuid, expr);
+        if result.is_err() {
+            // The rejected expression is dropped, don't keep its regexes alive.
+            self.regex_cache.release(patterns);
+        }
+        result
     }
 
     pub fn add_matcher_expr(
@@ -96,6 +124,12 @@ where
         };
 
         ast.remove_from_counter(&mut self.fields);
+
+        // Don't let the cache keep regexes alive after their last user is gone.
+        let mut patterns = Vec::new();
+        collect_regex_patterns(&ast, &mut patterns);
+        drop(ast);
+        self.regex_cache.release(patterns);
         true
     }
 
@@ -309,14 +343,157 @@ mod tests {
     use uuid::Uuid;
 
     use crate::{
-        ast::{MatchedValue, Type, Value},
+        ast::{Expression, MatchedValue, Type, Value},
         context::Context,
         schema::Schema,
     };
 
-    use super::Router;
+    use super::{MatcherKey, Router};
 
+    use regex::Regex;
     use std::sync::Arc;
+
+    #[test]
+    fn regex_cache_shared_and_released() {
+        let mut schema = Schema::default();
+        schema.add_field("http.path", Type::String);
+
+        let mut router = Router::new(&schema);
+        let (a, b, c) = (Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(3));
+        router
+            .add_matcher(0, a, "http.path ~ \"^/a\" && http.path ~ \"^/a\"")
+            .unwrap();
+        router.add_matcher(0, b, "http.path ~ \"^/a\"").unwrap();
+        router.add_matcher(0, c, "http.path ~ \"^/c\"").unwrap();
+        assert_eq!(router.regex_cache.len(), 2);
+
+        // still used by `b`
+        assert!(router.remove_matcher(0, a));
+        assert_eq!(router.regex_cache.len(), 2);
+        assert!(router.remove_matcher(0, b));
+        assert_eq!(router.regex_cache.len(), 1);
+        assert!(router.remove_matcher(0, c));
+        assert_eq!(router.regex_cache.len(), 0);
+
+        // failed adds must not leave regexes behind
+        assert!(router
+            .add_matcher(0, a, "http.path ~ \"^/x\" && http.path ~ \"(\"")
+            .is_err());
+        assert!(router
+            .add_matcher(0, a, "http.path ~ \"^/y\" && unknown.field == \"1\"")
+            .is_err());
+        assert_eq!(router.regex_cache.len(), 0);
+    }
+
+    /// The regex of a matcher that consists of a single `~` predicate.
+    fn regex_of(router: &Router<&Schema>, priority: usize, uuid: Uuid) -> Arc<Regex> {
+        let Some(Expression::Predicate(p)) = router.matchers.get(&MatcherKey(priority, uuid))
+        else {
+            panic!("matcher is missing or not a single predicate");
+        };
+        let Value::Regex(r) = &p.rhs else {
+            panic!("predicate is not a regex");
+        };
+        r.clone()
+    }
+
+    #[test]
+    fn regex_is_freed_when_its_last_matcher_is_removed() {
+        let mut schema = Schema::default();
+        schema.add_field("http.path", Type::String);
+
+        let mut router = Router::new(&schema);
+        let (a, b) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        router.add_matcher(0, a, "http.path ~ \"^/a\"").unwrap();
+        router.add_matcher(1, b, "http.path ~ \"^/a\"").unwrap();
+
+        let weak = Arc::downgrade(&regex_of(&router, 0, a));
+        assert!(Arc::ptr_eq(
+            &regex_of(&router, 0, a),
+            &regex_of(&router, 1, b)
+        ));
+
+        assert!(router.remove_matcher(0, a));
+        assert!(weak.upgrade().is_some(), "still used by the other matcher");
+        assert!(router.remove_matcher(1, b));
+        assert!(weak.upgrade().is_none(), "the compiled regex must be freed");
+    }
+
+    #[test]
+    fn regex_cache_survives_matcher_update() {
+        // Kong updates a route with `remove_matcher` followed by `add_matcher`.
+        let mut schema = Schema::default();
+        schema.add_field("http.path", Type::String);
+
+        let mut router = Router::new(&schema);
+        let (a, b) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        router.add_matcher(0, a, "http.path ~ \"^/a\"").unwrap();
+        router.add_matcher(0, b, "http.path ~ \"^/a\"").unwrap();
+
+        assert!(router.remove_matcher(0, a));
+        router.add_matcher(0, a, "http.path ~ \"^/a\"").unwrap();
+
+        assert_eq!(router.regex_cache.len(), 1);
+        assert!(Arc::ptr_eq(
+            &regex_of(&router, 0, a),
+            &regex_of(&router, 0, b)
+        ));
+
+        // the updated matcher now uses a different regex, the old one is still used by `b`
+        assert!(router.remove_matcher(0, a));
+        router.add_matcher(0, a, "http.path ~ \"^/other\"").unwrap();
+        assert_eq!(router.regex_cache.len(), 2);
+        assert!(router.remove_matcher(0, b));
+        assert_eq!(router.regex_cache.len(), 1);
+    }
+
+    #[test]
+    fn regex_cache_does_not_grow_when_matchers_are_replaced() {
+        // The cache must not accumulate regexes of removed matchers, otherwise
+        // memory grows without bound as routes are changed on a long-lived router.
+        let mut schema = Schema::default();
+        schema.add_field("http.path", Type::String);
+
+        let mut router = Router::new(&schema);
+        let mut first_regex = None;
+        for cycle in 0..20 {
+            let ids: Vec<(usize, Uuid)> = (0..200)
+                .map(|i| (i, Uuid::from_u128((cycle * 200 + i + 1) as u128)))
+                .collect();
+            for (i, id) in &ids {
+                let atc = format!(
+                    "http.path ~ \"^/(?i)svc{}/(?<id>[^#?/]+)(?<requestSuffix>.*)\"",
+                    cycle * 200 + i
+                );
+                router.add_matcher(*i, *id, &atc).unwrap();
+            }
+            assert_eq!(router.regex_cache.len(), 200);
+
+            let mut ctx = Context::new(&schema);
+            ctx.add_value(
+                "http.path",
+                Value::String(format!("/svc{}/x/rest", cycle * 200)),
+            );
+            assert!(router.execute(&mut ctx));
+
+            if first_regex.is_none() {
+                first_regex = Some(Arc::downgrade(&regex_of(&router, ids[0].0, ids[0].1)));
+            }
+            for (i, id) in &ids {
+                assert!(router.remove_matcher(*i, *id));
+            }
+            assert_eq!(router.regex_cache.len(), 0, "cycle {cycle}");
+        }
+        assert!(first_regex.unwrap().upgrade().is_none());
+    }
+
+    #[test]
+    fn router_is_send_and_sync() {
+        // `Router` must stay usable behind a shared reference from several threads.
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<Router<Arc<Schema>>>();
+        assert_send_sync::<Router<&Schema>>();
+    }
 
     #[test]
     fn execute_succeeds() {
