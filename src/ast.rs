@@ -2,6 +2,7 @@ use crate::schema::Schema;
 use cidr::IpCidr;
 use regex::Regex;
 use std::net::IpAddr;
+use std::sync::Arc;
 
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
@@ -52,8 +53,23 @@ pub enum Value {
     IpCidr(IpCidr),
     IpAddr(IpAddr),
     Int(i64),
-    #[cfg_attr(feature = "serde", serde(with = "serde_regex"))]
-    Regex(Regex),
+    #[cfg_attr(feature = "serde", serde(with = "serde_arc_regex"))]
+    Regex(Arc<Regex>),
+}
+
+#[cfg(feature = "serde")]
+mod serde_arc_regex {
+    use regex::Regex;
+    use serde::{Deserializer, Serializer};
+    use std::sync::Arc;
+
+    pub fn serialize<S: Serializer>(r: &Arc<Regex>, s: S) -> Result<S::Ok, S::Error> {
+        serde_regex::serialize(r.as_ref(), s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Arc<Regex>, D::Error> {
+        serde_regex::deserialize::<Regex, D>(d).map(Arc::new)
+    }
 }
 
 impl PartialEq for Value {
@@ -97,7 +113,7 @@ impl Value {
         let Value::Regex(r) = self else {
             return None;
         };
-        Some(r)
+        Some(r.as_ref())
     }
 
     pub fn as_int(&self) -> Option<i64> {
