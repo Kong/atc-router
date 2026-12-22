@@ -74,9 +74,15 @@ http.headers.foo
     }
 --- request
 GET /t
---- response_body_like
+--- response_body
 nil
-Type mismatch between the LHS and RHS values of predicate
+ --> 1:1
+  |
+1 | http.headers.foo == 123
+  | ^---------------------^
+  |
+  = Type mismatch between the LHS and RHS values of predicate
+
 --- no_error_log
 [error]
 [warn]

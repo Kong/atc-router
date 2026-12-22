@@ -3,13 +3,20 @@ use crate::context::{Context, Match};
 use crate::interpreter::Execute;
 use crate::parser::parse;
 use crate::schema::Schema;
-use crate::semantics::{FieldCounter, Validate};
+use crate::semantics::{FieldCounter, Validate, ValidationError};
 use atc_router_prefilter::matchers::{Matcher, MatcherVisitor};
 use atc_router_prefilter::{RouterPrefilter, RouterPrefilterIter};
 use std::borrow::Borrow;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap};
 use uuid::Uuid;
+
+const DUPLICATE_UUID: &str = "UUID already exists";
+
+enum InsertError {
+    DuplicateUuid,
+    Invalid(ValidationError),
+}
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct MatcherKey(usize, Uuid);
@@ -58,7 +65,11 @@ where
     pub fn add_matcher(&mut self, priority: usize, uuid: Uuid, atc: &str) -> Result<(), String> {
         let expr = parse(atc).map_err(|e| e.to_string())?;
 
-        self.add_matcher_expr(priority, uuid, expr)
+        self.insert_matcher(priority, uuid, expr)
+            .map_err(|e| match e {
+                InsertError::DuplicateUuid => DUPLICATE_UUID.to_string(),
+                InsertError::Invalid(e) => e.to_pest_error(atc).to_string(),
+            })
     }
 
     pub fn add_matcher_expr(
@@ -67,13 +78,26 @@ where
         uuid: Uuid,
         expr: Expression,
     ) -> Result<(), String> {
+        self.insert_matcher(priority, uuid, expr)
+            .map_err(|e| match e {
+                InsertError::DuplicateUuid => DUPLICATE_UUID.to_string(),
+                InsertError::Invalid(e) => e.to_string(),
+            })
+    }
+
+    fn insert_matcher(
+        &mut self,
+        priority: usize,
+        uuid: Uuid,
+        expr: Expression,
+    ) -> Result<(), InsertError> {
         let key = MatcherKey(priority, uuid);
 
         if self.matchers.contains_key(&key) {
-            return Err("UUID already exists".to_string());
+            return Err(InsertError::DuplicateUuid);
         }
 
-        expr.validate(self.schema())?;
+        expr.validate(self.schema()).map_err(InsertError::Invalid)?;
         expr.add_to_counter(&mut self.fields);
 
         if let Some(filtered_field) = &mut self.prefiltered_field {
@@ -317,6 +341,47 @@ mod tests {
     use super::Router;
 
     use std::sync::Arc;
+
+    #[test]
+    fn add_matcher_reports_error_position() {
+        let mut schema = Schema::default();
+        schema.add_field("http.path", Type::String);
+
+        let mut router = Router::new(&schema);
+        let err = router
+            .add_matcher(
+                0,
+                Uuid::default(),
+                "http.path == \"/a\" && http.host == \"b\"",
+            )
+            .unwrap_err();
+
+        assert_eq!(
+            err,
+            concat!(
+                " --> 1:22\n",
+                "  |\n",
+                "1 | http.path == \"/a\" && http.host == \"b\"\n",
+                "  |                      ^-------^\n",
+                "  |\n",
+                "  = Unknown LHS field"
+            )
+        );
+    }
+
+    #[test]
+    fn add_matcher_expr_reports_plain_message() {
+        let mut schema = Schema::default();
+        schema.add_field("http.path", Type::String);
+
+        let expr = crate::parser::parse("http.host == \"b\"").unwrap();
+        let mut router = Router::new(&schema);
+        let err = router
+            .add_matcher_expr(0, Uuid::default(), expr)
+            .unwrap_err();
+
+        assert_eq!(err, "Unknown LHS field");
+    }
 
     #[test]
     fn execute_succeeds() {

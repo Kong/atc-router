@@ -286,6 +286,7 @@ fn test_predicate() {
         },
         rhs: Value::String("foo".to_string()),
         op: BinaryOperator::Prefix,
+        spans: Default::default(),
     };
 
     assert!(!p.execute(&mut ctx, &mut mat));
@@ -298,6 +299,7 @@ fn test_predicate() {
         },
         rhs: Value::String("foo".to_string()),
         op: BinaryOperator::Prefix,
+        spans: Default::default(),
     };
 
     assert!(!p.execute(&mut ctx, &mut mat));
@@ -322,6 +324,7 @@ fn test_predicate() {
         },
         rhs: Value::String("foo".to_string()),
         op: BinaryOperator::Prefix,
+        spans: Default::default(),
     };
 
     assert!(p.execute(&mut ctx, &mut mat));
@@ -334,6 +337,7 @@ fn test_predicate() {
         },
         rhs: Value::String("foo".to_string()),
         op: BinaryOperator::Postfix,
+        spans: Default::default(),
     };
 
     assert!(!p.execute(&mut ctx, &mut mat));
@@ -346,6 +350,7 @@ fn test_predicate() {
         },
         rhs: Value::String("foo".to_string()),
         op: BinaryOperator::Postfix,
+        spans: Default::default(),
     };
 
     assert!(p.execute(&mut ctx, &mut mat));
@@ -358,6 +363,7 @@ fn test_predicate() {
         },
         rhs: Value::String("foo".to_string()),
         op: BinaryOperator::Prefix,
+        spans: Default::default(),
     };
 
     assert!(p.execute(&mut ctx, &mut mat));
@@ -370,6 +376,7 @@ fn test_predicate() {
         },
         rhs: Value::String("nar".to_string()),
         op: BinaryOperator::Postfix,
+        spans: Default::default(),
     };
 
     assert!(!p.execute(&mut ctx, &mut mat));
@@ -382,6 +389,7 @@ fn test_predicate() {
         },
         rhs: Value::String("".to_string()),
         op: BinaryOperator::Postfix,
+        spans: Default::default(),
     };
 
     assert!(p.execute(&mut ctx, &mut mat));
@@ -394,6 +402,7 @@ fn test_predicate() {
         },
         rhs: Value::String("".to_string()),
         op: BinaryOperator::Prefix,
+        spans: Default::default(),
     };
 
     assert!(p.execute(&mut ctx, &mut mat));
@@ -406,6 +415,7 @@ fn test_predicate() {
         },
         rhs: Value::String("ob".to_string()),
         op: BinaryOperator::Contains,
+        spans: Default::default(),
     };
 
     assert!(p.execute(&mut ctx, &mut mat));
@@ -418,6 +428,7 @@ fn test_predicate() {
         },
         rhs: Value::String("ok".to_string()),
         op: BinaryOperator::Contains,
+        spans: Default::default(),
     };
 
     assert!(!p.execute(&mut ctx, &mut mat));

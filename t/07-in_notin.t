@@ -50,9 +50,24 @@ __DATA__
 --- request
 GET /t
 --- response_body
-nilIn/NotIn operators only supports IP in CIDR
-nilIn/NotIn operators only supports IP in CIDR
-nilIn/NotIn operators only supports IP in CIDR
+nil --> 1:13
+  |
+1 | tcp.port in 80
+  |             ^^
+  |
+  = In/NotIn operators only supports IP in CIDR
+nil --> 1:14
+  |
+1 | http.path in 80
+  |              ^^
+  |
+  = In/NotIn operators only supports IP in CIDR
+nil --> 1:14
+  |
+1 | http.path in "foo"
+  |              ^---^
+  |
+  = In/NotIn operators only supports IP in CIDR
 --- no_error_log
 [error]
 [warn]

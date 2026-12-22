@@ -1,7 +1,8 @@
 extern crate pest;
 
 use crate::ast::{
-    BinaryOperator, Expression, Lhs, LhsTransformations, LogicalExpression, Predicate, Value,
+    BinaryOperator, Expression, Lhs, LhsTransformations, LogicalExpression, Predicate,
+    PredicateSpans, Value,
 };
 use cidr::{IpCidr, Ipv4Cidr, Ipv6Cidr};
 use pest::error::Error as ParseError;
@@ -205,8 +206,11 @@ fn parse_int_literal(pair: Pair<Rule>) -> ParseResult<i64> {
 // predicate = { lhs ~ binary_operator ~ rhs }
 #[allow(clippy::result_large_err)] // it's fine as parsing is not the hot path
 fn parse_predicate(pair: Pair<Rule>) -> ParseResult<Predicate> {
+    let predicate_span = pair.as_span();
     let mut pairs = pair.into_inner();
-    let lhs = parse_lhs(pairs.next().unwrap())?;
+    let lhs_pair = pairs.next().unwrap();
+    let lhs_span = lhs_pair.as_span();
+    let lhs = parse_lhs(lhs_pair)?;
     let op = parse_binary_operator(pairs.next().unwrap());
     let rhs_pair = pairs.next().unwrap();
     let rhs = parse_rhs(rhs_pair.clone())?;
@@ -236,6 +240,11 @@ fn parse_predicate(pair: Pair<Rule>) -> ParseResult<Predicate> {
             rhs
         },
         op,
+        spans: PredicateSpans {
+            predicate: predicate_span.into(),
+            lhs: lhs_span.into(),
+            rhs: rhs_pair.as_span().into(),
+        },
     })
 }
 

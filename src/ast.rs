@@ -198,6 +198,48 @@ pub struct Predicate {
     pub lhs: Lhs,
     pub rhs: Value,
     pub op: BinaryOperator,
+    pub spans: PredicateSpans,
+}
+
+/// A region of the source expression.
+///
+/// `start` and `end` are byte offsets into the source expression. Line and
+/// column numbers are available from
+/// [`ValidationError::to_pest_error`](crate::semantics::ValidationError::to_pest_error).
+///
+/// Spans do not take part in equality, so two ASTs that differ only in
+/// formatting compare equal.
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Span {
+    pub start: usize,
+    pub end: usize,
+}
+
+impl PartialEq for Span {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Span {}
+
+impl From<pest::Span<'_>> for Span {
+    fn from(span: pest::Span<'_>) -> Self {
+        Span {
+            start: span.start(),
+            end: span.end(),
+        }
+    }
+}
+
+/// Source locations of a [`Predicate`] and its operands.
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PredicateSpans {
+    pub predicate: Span,
+    pub lhs: Span,
+    pub rhs: Span,
 }
 
 #[cfg(test)]
