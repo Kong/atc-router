@@ -231,8 +231,7 @@ mod tests {
     fn error_points_at_offending_operand() {
         let (span, text) = err_span(r#"string == "a" && unkn == "abc""#);
         assert_eq!(text, "unkn");
-        assert_eq!(span.start_line_col, (1, 18));
-        assert_eq!(span.end_line_col, (1, 22));
+        assert_eq!((span.start, span.end), (17, 21));
 
         assert_eq!(err_span(r#"string == 123"#).1, "string == 123");
         assert_eq!(err_span(r#"lower(int) == 123"#).1, "lower(int)");
@@ -243,10 +242,12 @@ mod tests {
 
     #[test]
     fn error_span_is_multiline_aware() {
-        let (span, text) = err_span("string == \"a\" &&\n  unkn == \"abc\"");
-        assert_eq!(text, "unkn");
-        assert_eq!(span.start_line_col, (2, 3));
-        assert_eq!(span.end_line_col, (2, 7));
+        let input = "string == \"a\" &&\n  unkn == \"abc\"";
+        let err = parse(input).unwrap().validate(&SCHEMA).unwrap_err();
+        assert_eq!(
+            err.to_pest_error(input).line_col,
+            pest::error::LineColLocation::Span((2, 3), (2, 7))
+        );
     }
 
     #[test]

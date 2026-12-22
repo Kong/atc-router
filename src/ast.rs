@@ -203,8 +203,9 @@ pub struct Predicate {
 
 /// A region of the source expression.
 ///
-/// `start` and `end` are byte offsets. `start_line_col` and `end_line_col`
-/// are 1-based `(line, column)` pairs, as reported by pest.
+/// `start` and `end` are byte offsets into the source expression. Line and
+/// column numbers are available from
+/// [`ValidationError::to_pest_error`](crate::semantics::ValidationError::to_pest_error).
 ///
 /// Spans do not take part in equality, so two ASTs that differ only in
 /// formatting compare equal.
@@ -213,8 +214,6 @@ pub struct Predicate {
 pub struct Span {
     pub start: usize,
     pub end: usize,
-    pub start_line_col: (usize, usize),
-    pub end_line_col: (usize, usize),
 }
 
 impl PartialEq for Span {
@@ -230,8 +229,6 @@ impl From<pest::Span<'_>> for Span {
         Span {
             start: span.start(),
             end: span.end(),
-            start_line_col: span.start_pos().line_col(),
-            end_line_col: span.end_pos().line_col(),
         }
     }
 }
