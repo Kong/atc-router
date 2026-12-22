@@ -198,6 +198,51 @@ pub struct Predicate {
     pub lhs: Lhs,
     pub rhs: Value,
     pub op: BinaryOperator,
+    pub spans: PredicateSpans,
+}
+
+/// A region of the source expression.
+///
+/// `start` and `end` are byte offsets. `start_line_col` and `end_line_col`
+/// are 1-based `(line, column)` pairs, as reported by pest.
+///
+/// Spans do not take part in equality, so two ASTs that differ only in
+/// formatting compare equal.
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Span {
+    pub start: usize,
+    pub end: usize,
+    pub start_line_col: (usize, usize),
+    pub end_line_col: (usize, usize),
+}
+
+impl PartialEq for Span {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Span {}
+
+impl From<pest::Span<'_>> for Span {
+    fn from(span: pest::Span<'_>) -> Self {
+        Span {
+            start: span.start(),
+            end: span.end(),
+            start_line_col: span.start_pos().line_col(),
+            end_line_col: span.end_pos().line_col(),
+        }
+    }
+}
+
+/// Source locations of a [`Predicate`] and its operands.
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PredicateSpans {
+    pub predicate: Span,
+    pub lhs: Span,
+    pub rhs: Span,
 }
 
 #[cfg(test)]

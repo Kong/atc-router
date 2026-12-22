@@ -173,7 +173,7 @@ pub unsafe extern "C" fn expression_validate(
 
     // Validate expression with schema
     if let Err(e) = ast.validate(schema) {
-        write_errbuf(e, errbuf, errbuf_len);
+        write_errbuf(e.to_pest_error(atc), errbuf, errbuf_len);
         return ATC_ROUTER_EXPRESSION_VALIDATE_FAILED;
     }
 
@@ -327,7 +327,14 @@ mod tests {
         );
         assert_eq!(
             err_message,
-            "In/NotIn operators only supports IP in CIDR".to_string(),
+            concat!(
+                " --> 1:100\n",
+                "  |\n",
+                "1 | net.protocol ~ \"^https?$\" && net.dst.port == 80 && (net.src.ip not in 10.0.0.0/16 || net.src.ip in 10.0.1.0) && http.path contains \"hello\"\n",
+                "  |                                                                                                    ^------^\n",
+                "  |\n",
+                "  = In/NotIn operators only supports IP in CIDR"
+            ),
             "Error message mismatch"
         );
     }
@@ -351,7 +358,14 @@ mod tests {
         );
         assert_eq!(
             err_message,
-            "Unknown LHS field".to_string(),
+            concat!(
+                " --> 1:116\n",
+                "  |\n",
+                "1 | net.protocol ~ \"^https?$\" && net.dst.port == 80 && (net.src.ip not in 10.0.0.0/16 || net.src.ip in 10.0.1.0/24) && http.path contains \"hello\"\n",
+                "  |                                                                                                                    ^-------^\n",
+                "  |\n",
+                "  = Unknown LHS field"
+            ),
             "Error message mismatch"
         );
     }
